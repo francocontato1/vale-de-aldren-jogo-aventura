@@ -434,6 +434,9 @@ function updateCamera(dt) {
   if (pH && !pH.root.visible && state !== 'lens') pH.root.visible = true;
   // lume: órbita lenta em volta da lembrança
   if (state === 'lume' && lume) {
+    // a lembrança tem o próprio diretor: planos por fala (ver lumecam.js)
+    // a Lia fica fora do quadro: quem assiste a lembrança é o jogador
+    if (lume.camera(dt)) { cam.cur.copy(camera.position); if (pH) pH.root.visible = false; return; }
     // enquadra todas as figuras da lembrança (inclusive quem está no alto da escada), girando devagar a partir do lado da Lia
     const f = lume.figs; let cx = 0, cy = 0, cz = 0, lo = 1e9, hi = -1e9, spread = 0; for (const o of f) { cx += o.x; cy += o.y; cz += o.z; lo = Math.min(lo, o.y); hi = Math.max(hi, o.y); } cx /= f.length; cy /= f.length; cz /= f.length; for (const o of f) spread = Math.max(spread, Math.hypot(o.x - cx, o.z - cz));
     const c = { x: cx, y: (lo + hi) / 2, z: cz }; const dist = Math.min(14, Math.max(6.2, spread * 1.7 + (hi - lo) * 1.2 + 4.2));
@@ -829,7 +832,61 @@ function startLume(place) {
   const rt = storySpots.ribbonTree;
   if (place.id === 'arvore' && rt) { const rs = rt.readSpot; const toP = Math.atan2(sp.x - rs.x, sp.z - rs.z); const P = (a, r, yaw) => ({ x: rs.x + Math.sin(toP + a) * r, z: rs.z + Math.cos(toP + a) * r, yaw });
     at = { ilsa: P(Math.PI / 2, 0.5, toP - Math.PI / 2 + 0.6), dede: P(-Math.PI / 2, 0.5, toP + Math.PI / 2 - 0.6), mira: P(0.55, 1.9, toP + 0.55 + Math.PI), teo: P(1.0, 2.6, toP + 1.0 + Math.PI) }; c.x = rs.x; c.z = rs.z; }
-  lume = new Lume(place, c, { at, blocked: blockedXZ, yaw: sp.yaw + Math.PI, top: sp.top, reflect: seenAny ? ri.line : place.reflect, onPeak: () => captureSketch(place.id) }, () => finishLume(place));
+  // o que o diretor da lembrança precisa saber do mundo: chão, água, o que é sólido, onde a Lia está
+  // obstáculos que não estão nos colisores (o tronco grosso da árvore das fitas)
+  const extra = []; if (place.id === 'arvore' && storySpots.treeRoot) extra.push([storySpots.treeRoot.x, storySpots.treeRoot.z, 1.15]);
+  const solidAt = (x, y, z, r = 0.2) => { if (inSolid(x, y, z, r)) return true; const g = groundH(x, z);
+    for (const [cx, cz, cr] of extra) { const dx = x - cx, dz = z - cz; if (dx * dx + dz * dz < (cr + r) * (cr + r) && y < g + 7) return true; }
+    for (const [cx, cz, cr] of colliders.circles) { const dx = x - cx, dz = z - cz; if (dx * dx + dz * dz < (cr + r) * (cr + r) && y < g + 5) return true; }
+    for (const b of colliders.boxes) { const y0 = b.y0 > -1e8 ? b.y0 : g - 2, y1 = b.y1 < 1e8 ? b.y1 : g + 8; if (y < y0 - r || y > y1 + r) continue; const dx = x - b.x, dz = z - b.z; if (Math.abs(dx) > b.rad + r || Math.abs(dz) > b.rad + r) continue; const lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c; if (Math.abs(lx) < b.hw + r && Math.abs(lz) < b.hd + r) return true; }
+    return false; };
+  const env = { ground: groundH, water: WATER, top: (x, z) => probe(x, z, 1e4).h, height: (x, z, y) => probe(x, z, (y ?? groundH(x, z)) + 0.35).h, solid: solidAt,
+    player: () => (pH && pH.root.visible ? player : null), front: () => V3(player.x, player.y + 1, player.z), night: () => sky.nightF, ripple: (x, z, s) => ripple(x, z, s), plip: (x, z, i) => Sound.plip(x, z, i) };
+  const opts = { at, blocked: blockedXZ, yaw: sp.yaw + Math.PI, top: sp.top, reflect: seenAny ? ri.line : place.reflect, onPeak: () => captureSketch(place.id), env, night: sky.nightF };
+  const F = V3(Math.sin(sp.yaw), 0, Math.cos(sp.yaw)), R = V3(F.z, 0, -F.x); const P2 = (o, f, r) => ({ x: o.x + F.x * f + R.x * r, z: o.z + F.z * f + R.z * r });
+  // no lago: todos na beira d'água, de frente para o lago (o Teo joga dali); a Ilsa lava roupa um pouco adiante.
+  // A margem é inclinada: o "para a água" é a descida do terreno, e a fila de gente corre ao longo da margem.
+  if (place.id === 'lago') { let sx = sp.x, sz = sp.z; for (let i = 0; i < 80 && groundH(sx, sz) > WATER + 0.02; i++) { sx += F.x * 0.25; sz += F.z * 0.25; }
+    let gx = 0, gz = 0; for (const [ox, oz] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) { gx += groundH(sx + ox + 0.5, sz + oz) - groundH(sx + ox - 0.5, sz + oz); gz += groundH(sx + ox, sz + oz + 0.5) - groundH(sx + ox, sz + oz - 0.5); }
+    const D = V3(-gx, 0, -gz).normalize(); if (D.dot(F) < 0.2) D.copy(F); const T = V3(D.z, 0, -D.x); const yawL = Math.atan2(D.x, D.z);
+    const Q = (d, t) => ({ x: sx + D.x * d + T.x * t, z: sz + D.z * d + T.z * t });
+    const A = (d, t, yaw, extra) => Object.assign(Q(d, t), { yaw }, extra || {});
+    opts.at = { teo: A(-0.7, 0, yawL), mira: A(-1.05, 1.05, yawL - 1.2), dede: A(-1.9, 2.1, yawL - 0.9), ilsa: A(-0.45, -3.2, yawL + 0.15) };
+    opts.focus = { lake: V3(sx + D.x * 9, WATER, sz + D.z * 9) }; c.x = sx - D.x * 1.2; c.z = sz - D.z * 1.2;
+    const gg = giants.find(g => g.id === 'lago');
+    // de perfil, do alto da margem: as figuras de lado e o lago no quadro (a pedra quicando aparece)
+    const cam2 = (d, t, up, ld, lt, lup, fov) => { const p = Q(d, t), l = Q(ld, lt); return { pos: V3(p.x, Math.max(groundH(p.x, p.z), WATER) + up, p.z), look: V3(l.x, Math.max(groundH(l.x, l.z), WATER) + lup, l.z), fov }; };
+    opts.cams = { gigante: { pos: (() => { const p = Q(-2.6, 1.3); return V3(p.x, groundH(p.x, p.z) + 1.3, p.z); })(), look: gg ? V3(gg.x, WATER + 6, gg.z) : opts.focus.lake.clone().setY(WATER + 2), fov: 42 },
+      abertura: cam2(-6.5, 1.8, 1.5, 3, -0.3, 0.6, 46), perfil: cam2(-2.8, 4.8, 0.75, -0.7, 0.5, 1.0, 40), perfil2: cam2(-3.2, 5.6, 1.1, -1.1, 1.7, 0.8, 38) }; }
+  // na escada: a cama de luz da Mira ao lado do pé da escada; a Dédé cochilando sentada; a porta do Auren lá no alto, no patamar
+  if (place.id === 'escada' && sp.top) { const top = sp.top; const up = V3(top.x - sp.x, 0, top.z - sp.z); const runL = up.length(); up.normalize(); const rt = V3(up.z, 0, -up.x);
+    const at2 = (b, r) => ({ x: sp.x + up.x * b + rt.x * r, z: sp.z + up.z * b + rt.z * r }); const yawUp = Math.atan2(up.x, up.z);
+    const step = (k, r = 0) => { const q = at2(1.6 + (runL - 1.6) * k, r); q.y = probe(q.x, q.z, 1e4).h; return q; };
+    // a porta fica do lado do patamar livre da coluna partida
+    let lat = -0.75; if (solidAt(at2(runL + 1.2, lat).x, top.y + 1, at2(runL + 1.2, lat).z, 0.6)) lat = 0.75;
+    const bed = at2(-0.6, -4.2), foot = at2(0.9, lat * 0.4), fall = step(0.42, lat * 0.3), mid = step(0.62, lat * 0.4), door = at2(runL + 1.25, lat), knock = at2(runL + 0.5, lat);
+    door.y = top.y; knock.y = top.y;
+    opts.at = { mira: Object.assign({}, bed, { yaw: yawUp + Math.PI / 2, anim: 'lie' }), dede: Object.assign(at2(-0.6, -3.35), { yaw: yawUp - Math.PI / 2, anim: 'sit' }),
+      auren: Object.assign(at2(runL + 1.05, lat), { y: top.y, yaw: yawUp + Math.PI, free: true }) };
+    opts.door = { x: door.x, y: door.y, z: door.z, yaw: yawUp };
+    const bedY = groundH(bed.x, bed.z);
+    opts.paths = {
+      // acorda, levanta, fala com a Mira, corre até a escada, sobe, escorrega e cai, levanta e continua até a porta
+      subida: [{ wait: 0.9, anim: 'standUp' }, { wait: 1.8, anim: 'talk', face: 'mira' }, { x: foot.x, z: foot.z, d: 1.5, gait: 'run', shot: 'cam:pe:dede' }, { x: fall.x, z: fall.z, y: fall.y, d: 1.7, gait: 'run' },
+        { wait: 0.16, anim: 'crouch', fade: 0.1, bolt: 1, shot: 'cam:queda:dede' }, { wait: 1.6, anim: 'kneel', fade: 0.22 }, { x: mid.x, z: mid.z, y: mid.y, d: 1.0, gait: 'jog' },
+        { x: knock.x, z: knock.z, y: top.y, d: 2.3, gait: 'run', shot: 'follow:dede' }, { wait: 99, anim: 'idle', face: yawUp }],
+      // descem juntos, correndo; ela só cai quando chega em casa, do lado da cama
+      volta_d: [{ wait: 1.7 }, { x: mid.x, z: mid.z, y: mid.y, d: 1.7, gait: 'run', shot: 'cam:pe:dede' }, { x: foot.x, z: foot.z, d: 1.6, gait: 'run' }, { x: bed.x + rt.x * 0.85 - up.x * 0.3, z: bed.z + rt.z * 0.85 - up.z * 0.3, d: 1.5, gait: 'run', shot: 'cam:cama:dede' },
+        { wait: 0.35, anim: 'crouch', fade: 0.2 }, { wait: 99, anim: 'lie', pose: 0.02, fade: 0.7 }],
+      volta_a: [{ wait: 2.1 }, { x: mid.x - rt.x * lat * 0.9, z: mid.z - rt.z * lat * 0.9, y: mid.y, d: 1.8, gait: 'jog' }, { x: foot.x - rt.x * 0.6, z: foot.z - rt.z * 0.6, d: 1.7, gait: 'jog' }, { x: bed.x - up.x * 0.85, z: bed.z - up.z * 0.85, d: 1.6, gait: 'jog' }, { wait: 99, anim: 'kneel', face: 'mira' }],
+    };
+    const cv = (b, r, y, lb, lr, ly, fov) => { const p = at2(b, r), l = at2(lb, lr); return { pos: V3(p.x, y, p.z), look: V3(l.x, ly, l.z), fov }; };
+    const Ht = top.y - bedY;
+    opts.cams = { cama: cv(1.7, -2.2, bedY + 1.25, -0.6, -3.9, bedY + 0.35, 40), alto: cv(-6, 9, bedY + Ht * 0.45 + 2.5, runL * 0.5, 0, bedY + Ht * 0.45, 46),
+      pe: cv(-2.5, 4.4, bedY + 1.5, 4, 0, bedY + 1.4, 46), queda: cv(1.6 + (runL - 1.6) * 0.42 - 2.4, -lat * 4.6, fall.y + 1.6, 1.6 + (runL - 1.6) * 0.42, lat * 0.3, fall.y + 0.4, 40),
+      porta: cv(runL - 2.2, -lat * 2.4, top.y + 2.0, runL + 0.9, lat, top.y + 1.2, 42) };
+    const cc = at2(0.2, -2.6); c.x = cc.x; c.z = cc.z; }
+  lume = new Lume(place, c, opts, () => finishLume(place));
   Music.stop(4); setTimeout(() => Music.play('memory', { fade: 3, vol: 0.8 }), 600);
 }
 // há algo sólido (pedra, pilar, parede) neste ponto? (só no plano do chão)
@@ -1049,16 +1106,35 @@ function startFinale() {
   player.x = c.x - rgt.x * 0.9 - fwd.x * 0.6; player.z = c.z - rgt.z * 0.9 - fwd.z * 0.6; player.h = Math.atan2(c.x - player.x, c.z - player.z); player.y = probe(player.x, player.z, groundH(player.x, player.z) + 0.5).h; player.speed = 0;
   if (bow) toggleAim(false);
   const lines = FINALE.slice(); let i = -1; let t = 0, waiting = false;
-  finale = { speaker: null, t: 0, rain: null, camera: (dt) => { finale.t += dt; if (finale.shot === 'lake' && lakeShot) { lakeShot.camera(dt); return; } const a = finale.t * 0.03; const center = V3(c.x, groundH(c.x, c.z), c.z); const up = finale.rain ? smooth(0, 14, finale.t - finale.rainT) : 0; const base = Math.atan2(fwd.x, fwd.z) + 1.25; const want = center.clone().add(V3(Math.sin(base + a) * lerp(5.5, 8.5, up), lerp(1.7, 1.3, up), Math.cos(base + a) * lerp(5.5, 8.5, up))); cam.cur.lerp(want, 1 - Math.exp(-dt * 1.2)); camera.position.copy(cam.cur); const look = center.clone().add(V3(0, lerp(0.9, 6.5, up), 0)); camera.lookAt(look); camera.fov = lerp(camera.fov, 50, dt); camera.updateProjectionMatrix(); },
-    update: (dt) => { t += dt; if (finale.rain) finale.rain.update(dt); if (lakeShot) lakeShot.update(dt); if (liaLume) liaLume.update(dt); pH.root.position.set(player.x, player.y, player.z); pH.root.rotation.y = player.h; pH.locomote(0); pH.lookAtPoint(finale.rain ? V3(player.x, player.y + 8, player.z) : odessa.h.headPos, 0.9); pH.update(dt);
+  // planos do final, fala por fala: rostos nas falas de emoção e as mãos voltando ao normal (a Odessa, a Lia, o Seu Davi)
+  const fixCam = (p) => { const g = groundH(p.x, p.z); p.y = Math.max(p.y, g + 0.35); for (const [cx, cz, cr] of colliders.circles) { if (Math.hypot(p.x - cx, p.z - cz) < cr + 0.35 && p.y < g + 1.3) p.y = g + 1.3; } if (inSolid(p.x, p.y, p.z, 0.2)) p.y += 0.6; return p; };
+  const faceS = (h, yaw, d, side, up, dy = -0.03, fov = 30, push = 0.03) => (t) => { const hp = h().headPos; const a = yaw() + side; const dd = Math.max(d * 0.75, d - t * push); return { pos: fixCam(V3(hp.x + Math.sin(a) * dd, hp.y + up, hp.z + Math.cos(a) * dd)), look: hp.add(V3(0, dy, 0)), fov }; };
+  const handsS = (h, yaw, d, side, up, fov = 30) => (t) => { const H = h(); const m = H.handPos('l').add(H.handPos('r')).multiplyScalar(0.5); const look = m.clone().lerp(H.headPos, 0.22); const a = yaw() + side; const dd = Math.max(d * 0.8, d - t * 0.02); return { pos: fixCam(V3(m.x + Math.sin(a) * dd, m.y + up, m.z + Math.cos(a) * dd)), look, fov }; };
+  const twoS = (ha, hb, d, up, fov = 36) => (t) => { const A = ha().headPos, B = hb().headPos; const mid = A.clone().add(B).multiplyScalar(0.5); const ab = B.clone().sub(A); ab.y = 0; ab.normalize(); let pp = V3(ab.z, 0, -ab.x); if (pp.dot(fwd) < 0) pp.negate(); const dd = d - Math.min(0.4, t * 0.03); return { pos: fixCam(mid.clone().addScaledVector(pp, dd).add(V3(0, up, 0))), look: mid.add(V3(0, -0.15, 0)), fov }; };
+  const oY = () => odessa.yaw, lY = () => player.h, oH = () => odessa.h, lH = () => pH, nY = (n) => () => n.yaw, nH = (n) => () => n.h;
+  const SHOTS = { fim1: faceS(oH, oY, 1.55, 0.5, 0.08), fim2: faceS(oH, oY, 2.5, -0.65, 0.35, -0.3, 36, 0.05), fim_maos: handsS(oH, oY, 0.9, 0.4, 0.28), fim_dede: faceS(oH, oY, 1.35, -0.45, 0.05, -0.02, 28),
+    fim_lia1: handsS(lH, lY, 0.85, -0.4, 0.3), fim_mapa: twoS(oH, lH, 2.6, 0.25), fim_lia2: faceS(lH, lY, 1.3, 0.42, 0.05, -0.02, 28, 0.025) };
+  if (anselmo) SHOTS.fim7 = faceS(nH(anselmo), nY(anselmo), 2.3, 0.35, 0.15, -0.2, 34); if (celeste) SHOTS.fim8 = faceS(nH(celeste), nY(celeste), 2.3, -0.35, 0.15, -0.2, 34);
+  if (davi) SHOTS.fim_davi = handsS(nH(davi), nY(davi), 0.9, 0.35, 0.3); if (marta) SHOTS.fim_marta = faceS(nH(marta), nY(marta), 2.3, 0.3, 0.15, -0.2, 34);
+  finale = { speaker: null, t: 0, rain: null, camera: (dt) => { finale.t += dt; if (finale.shot === 'lake' && lakeShot) { lakeShot.camera(dt); return; }
+    const sh = finale.shot && SHOTS[finale.shot]; if (sh) { finale.shotT = (finale.shotT || 0) + dt; const o = sh(finale.shotT);
+      if (finale.cut) { finale.cut = false; cam.cur.copy(o.pos); finale.look = o.look.clone(); camera.fov = o.fov; } else { cam.cur.lerp(o.pos, 1 - Math.exp(-dt * 3)); finale.look.lerp(o.look, 1 - Math.exp(-dt * 4)); }
+      camera.position.copy(cam.cur); camera.lookAt(finale.look); camera.fov = lerp(camera.fov, o.fov, 1 - Math.exp(-dt * 3)); camera.updateProjectionMatrix(); return; }
+    if (finale.cut) { finale.cut = false; finale.wideCut = true; }
+    const a = finale.t * 0.03; const center = V3(c.x, groundH(c.x, c.z), c.z); const up = finale.rain ? smooth(0, 14, finale.t - finale.rainT) : 0; const base = Math.atan2(fwd.x, fwd.z) + 1.25; const want = center.clone().add(V3(Math.sin(base + a) * lerp(5.5, 8.5, up), lerp(1.7, 1.3, up), Math.cos(base + a) * lerp(5.5, 8.5, up))); if (finale.wideCut) { finale.wideCut = false; cam.cur.copy(want); camera.fov = 50; } cam.cur.lerp(want, 1 - Math.exp(-dt * 1.2)); camera.position.copy(cam.cur); const look = center.clone().add(V3(0, lerp(0.9, 6.5, up), 0)); camera.lookAt(look); camera.fov = lerp(camera.fov, 50, dt); camera.updateProjectionMatrix(); },
+    update: (dt) => { t += dt; if (finale.rain) finale.rain.update(dt); if (lakeShot) lakeShot.update(dt); if (liaLume) liaLume.update(dt); pH.root.position.set(player.x, player.y, player.z); pH.root.rotation.y = player.h; pH.locomote(0, finale.liaAnim ? { anim: finale.liaAnim } : {}); pH.lookAtPoint(finale.liaAnim ? pH.handPos('r').lerp(pH.handPos('l'), 0.5) : finale.rain ? V3(player.x, player.y + 8, player.z) : odessa.h.headPos, 0.9); pH.update(dt);
       if (!waiting && t > 2.5) { i++; const id = lines[i]; if (!id) { finale.end(); return; } const [sp] = LINES[id]; finale.speaker = sp; showSub(id); waiting = true;
+        if (id !== 'fim_pulos') { finale.shot = SHOTS[id] ? id : null; finale.cut = true; finale.shotT = 0; }
+        finale.liaAnim = id === 'fim_lia1' ? 'spell' : null;
         if (id === 'fim2') odessa.finaleIdle = 'idle';
         if (id === 'fim3') { odessa.finaleIdle = 'spellIn'; setTimeout(() => { odessa.finaleIdle = 'spell'; }, 1500); finale.rain = new LumeRain(c); finale.rainT = finale.t; sky.meteors = 1; Music.play('finale', { fade: 2, vol: 1 }); for (const g of giants) g.target = 1;
           if (alva && S.flags.voou && !alva.rider) { const spot = alvaSpot(c.x, c.z); if (spot) alva.callTo(spot); } }
         if (id === 'fim_lago') { lakeShot = makeLakeShot(); finale.shot = 'lake'; }
         if (id === 'fim_pulos' && lakeShot) lakeShot.throwStone((Voice.man && Voice.man[id] && Voice.dubbed(id)) ? Voice.man[id].dur : 5.5);
-        if (id === 'fim_maos') { finale.shot = null; cam.cur.copy(camera.position); odessa.finaleIdle = 'idle'; setOdessaStone(0); }
-        if (id === 'fim_lia1') { setLiaStone(false); liaLume = makeLiaLume(V3(player.x, player.y + 1.1, player.z)); }
+        // a pedra recua devagar das mãos da Odessa, em primeiro plano; ela olha as mãos levantadas
+        if (id === 'fim_maos') { finale.shot = 'fim_maos'; finale.cut = true; odessa.finaleIdle = 'spell'; const P = window.__petrify; if (P && P.setOdessa) P.setOdessa(0, 3.2); }
+        if (id === 'fim_dede') odessa.finaleIdle = 'idle';
+        if (id === 'fim_lia1') { const P = window.__petrify; if (P && P.setLia) P.setLia(false, 2.6); liaLume = makeLiaLume(V3(player.x, player.y + 1.1, player.z)); }
         if (id === 'fim_davi') setDaviStone(0);
         if (id === 'fim_mapa') give('mapa');
         Voice.say(id, { onEnd: () => { waiting = false; t = id === 'fim3' ? -2.5 : 0.6; } }); } },
