@@ -36,7 +36,8 @@ export const Sound = {
     this.vox = c.createGain(); this.vox.gain.value = this.vol.voice; this.vox.connect(this.master);
     // reverberação de "vale" para efeitos e de "lembrança" para as vozes dos ecos
     this.verb = c.createConvolver(); this.verb.buffer = makeIR(c, 2.6, 3.2, 0.35); const vg = c.createGain(); vg.gain.value = 0.5; this.verb.connect(vg).connect(this.master);
-    this.dream = c.createConvolver(); this.dream.buffer = makeIR(c, 4.5, 2.2, 0.6); const dg = c.createGain(); dg.gain.value = 0.85; this.dream.connect(dg).connect(this.vox);
+    // a "lembrança" é só uma sala pequena e macia: curta e baixa, para a fala continuar clara (antes era uma catedral de 4,5 s)
+    this.dream = c.createConvolver(); this.dream.buffer = makeIR(c, 1.3, 3.4, 0.4); const dg = c.createGain(); dg.gain.value = 0.6; this.dream.connect(dg).connect(this.vox);
     // decodifica em segundo plano: o jogo começa na hora, e cada som ambiente entra assim que fica pronto
     // (antes, entrar no vale esperava os 39 sons, o que no celular levava vários segundos)
     const LOOPS = ['ambDay', 'ambNight', 'ambWind', 'ambLake', 'ambRoom', 'ambLap', 'chimes'];
@@ -197,9 +198,10 @@ export const Voice = {
     const buf = this.enabled && this.ctx ? await this.load(id) : null; if (token !== this.token) return;
     // falas novas ainda sem dublagem: só legenda (a voz sintética do navegador destoaria das vozes gravadas)
     if (!buf) { const silent = this.man && !this.dubbed(id); Speech.speak(text, who, onStart, onEnd, this.enabled && !silent); return; }
-    const c = this.ctx; const src = c.createBufferSource(); src.buffer = buf; const g = c.createGain(); g.gain.value = eco ? 0.85 : 1;
+    const c = this.ctx; const src = c.createBufferSource(); src.buffer = buf; const g = c.createGain(); g.gain.value = 1;
     src.connect(g); g.connect(this.analyser);
-    if (eco) { const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200; const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 160; g.connect(hp).connect(lp).connect(this.bus); const send = c.createGain(); send.gain.value = 0.7; g.connect(send).connect(this.dream); }
+    // voz de lembrança: só uma cor leve (um pouco menos de grave e de brilho, um fio de ambiência); a fala tem que ser entendida
+    if (eco) { const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 8500; lp.Q.value = 0.5; const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120; hp.Q.value = 0.5; g.connect(hp).connect(lp).connect(this.bus); const send = c.createGain(); send.gain.value = 0.08; lp.connect(send).connect(this.dream); }
     else g.connect(this.bus);
     const it = { src, id }; this.playing = it; onStart && onStart();
     // 'ended' às vezes não chega (abas em segundo plano, alguns navegadores): um relógio garante o fim
