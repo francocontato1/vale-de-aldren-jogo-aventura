@@ -1129,7 +1129,7 @@ function startFinale() {
   const SHOTS = { fim1: faceS(oH, oY, 1.6, 1.15, 0.25, -0.05, 32), fim2: faceS(oH, oY, 2.5, -0.65, 0.35, -0.3, 36, 0.05), fim_maos: handsS(oH, oY, 0.9, 0.4, 0.28), fim_dede: faceS(oH, oY, 1.35, -0.45, 0.05, -0.02, 28),
     fim_lia1: handsS(lH, lY, 1.45, -0.55, 0.2, 40, 0.5), fim_mapa: twoS(oH, lH, 2.6, 0.25), fim_lia2: faceS(lH, lY, 1.3, 0.42, 0.05, -0.02, 28, 0.025) };
   if (anselmo) SHOTS.fim7 = faceS(nH(anselmo), nY(anselmo), 2.3, 0.35, 0.15, -0.2, 34); if (celeste) SHOTS.fim8 = faceS(nH(celeste), nY(celeste), 2.3, -0.35, 0.15, -0.2, 34);
-  if (davi) SHOTS.fim_davi = handsS(nH(davi), nY(davi), 1.45, 0.5, 0.2, 40, 0.5); if (marta) SHOTS.fim_marta = faceS(nH(marta), nY(marta), 2.3, 0.3, 0.15, -0.2, 34);
+  if (davi) SHOTS.fim_davi = handsS(nH(davi), nY(davi), 1.7, 0.55, 0.32, 38, 0.45); if (marta) SHOTS.fim_marta = faceS(nH(marta), nY(marta), 2.3, 0.3, 0.15, -0.2, 34);
   finale = { speaker: null, t: 0, rain: null, camera: (dt) => { finale.t += dt; if (finale.shot === 'lake' && lakeShot) { lakeShot.camera(dt); return; }
     const sh = finale.shot && SHOTS[finale.shot]; if (sh) { finale.shotT = (finale.shotT || 0) + dt; const o = sh(finale.shotT);
       if (finale.cut) { finale.cut = false; cam.cur.copy(o.pos); finale.look = o.look.clone(); camera.fov = o.fov; } else { cam.cur.lerp(o.pos, 1 - Math.exp(-dt * 3)); finale.look.lerp(o.look, 1 - Math.exp(-dt * 4)); }
@@ -1149,7 +1149,8 @@ function startFinale() {
         if (id === 'fim_maos') { finale.shot = 'fim_maos'; finale.cut = true; odessa.finaleIdle = 'spell'; const P = window.__petrify; if (P && P.setOdessa) P.setOdessa(0, 3.2); }
         if (id === 'fim_dede') odessa.finaleIdle = 'idle';
         if (id === 'fim_lia1') { const P = window.__petrify; if (P && P.setLia) P.setLia(false, 2.6); liaLume = makeLiaLume(V3(player.x, player.y + 1.1, player.z)); }
-        if (id === 'fim_davi') setDaviStone(0);
+        if (id === 'fim_davi') { setDaviStone(0); davi.finaleIdle = 'spell'; } // ele levanta as mãos e olha os dedos voltando à cor
+        if (id === 'fim_marta' && davi) davi.finaleIdle = 'idle';
         if (id === 'fim_mapa') give('mapa');
         Voice.say(id, { onEnd: () => { waiting = false; t = id === 'fim3' ? -2.5 : 0.6; } }); } },
     end: () => { hideSub(); finale.speaker = null; odessa.finaleIdle = 'idle'; S.final = 1; S.flags.finalDay = S.day; S.flags.ponte = 1; if (storySpots.bridgeDone) storySpots.bridgeDone.visible = true; save(); refreshQuest(); finalAmbience();
